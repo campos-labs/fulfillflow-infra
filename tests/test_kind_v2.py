@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from scripts.kind_tls import CALLBACK, ISSUER, tls_realm
 from scripts.kind_v2 import check_pods, credentials
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -141,3 +142,32 @@ class KindV2Tests(unittest.TestCase):
                         ref = var.get("valueFrom", {}).get("secretKeyRef")
                         if ref:
                             self.assertIn(ref["key"], values[ref["name"]])
+
+    def test_https_identity_isolated_and_repeatable(self):
+        source = {
+            "realm": "fulfillflow",
+            "users": [{"username": "operator", "id": "http-id"}],
+            "clients": [
+                {
+                    "clientId": "fulfillflow",
+                    "redirectUris": ["http://localhost:19800/auth/callback"],
+                    "attributes": {"pkce.code.challenge.method": "S256"},
+                }
+            ],
+        }
+        realm = tls_realm(source)
+        self.assertEqual(tls_realm(source), realm)
+        self.assertEqual(ISSUER, "https://127.0.0.1:18443/realms/" + realm["realm"])
+        self.assertEqual(
+            realm["clients"][0]["redirectUris"], ["https://localhost:19443/auth/callback"]
+        )
+        self.assertEqual(CALLBACK, realm["clients"][0]["redirectUris"][0])
+        self.assertEqual(realm["clients"][0]["attributes"]["pkce.code.challenge.method"], "S256")
+        self.assertNotEqual(source["users"][0]["id"], realm["users"][0]["id"])
+        self.assertEqual(
+            source["clients"][0]["redirectUris"], ["http://localhost:19800/auth/callback"]
+        )
+
+    def test_https_rejects_unexpected_realm(self):
+        with self.assertRaises(ValueError):
+            tls_realm({"realm": "master"})

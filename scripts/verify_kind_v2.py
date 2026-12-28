@@ -15,7 +15,7 @@ def check(condition: bool, message: str) -> None:
         raise SystemExit(message)
 
 
-def verify(operator, viewer, shipment: UUID, read_only: bool) -> None:
+def verify(operator, viewer, shipment: UUID, read_only: bool, *, profile: str = "http") -> None:
     def read(path):
         return viewer.get(path).raise_for_status().json()
 
@@ -23,7 +23,8 @@ def verify(operator, viewer, shipment: UUID, read_only: bool) -> None:
     before = read(shipment_path)
     order_path = "/orders/" + before["order_id"]
     order = read(order_path)
-    reason = "Conferência de entrega no Kind"
+    reason = "Conferência de entrega no Kind" + (" HTTPS" if profile == "tls" else "")
+    prefix = "kind-tls-" if profile == "tls" else "kind-"
     if read_only:
         cases = read(f"/occurrences?shipment_id={shipment}")["items"]
         matches = [case for case in cases if case["reason"] == reason]
@@ -31,7 +32,7 @@ def verify(operator, viewer, shipment: UUID, read_only: bool) -> None:
         resource = "/occurrences/" + matches[0]["id"]
     else:
         create = {
-            "operation_id": str(uuid5(shipment, "kind-create")),
+            "operation_id": str(uuid5(shipment, prefix + "create")),
             "reason": reason,
             "shipment_id": str(shipment),
         }
@@ -44,7 +45,7 @@ def verify(operator, viewer, shipment: UUID, read_only: bool) -> None:
             [("assume", None), ("notes", "Dados conferidos"), ("close", "Conferência concluída")], 1
         ):
             command = {
-                "operation_id": str(uuid5(shipment, "kind-" + action)),
+                "operation_id": str(uuid5(shipment, prefix + action)),
                 "expected_version": version,
             }
             if content:
