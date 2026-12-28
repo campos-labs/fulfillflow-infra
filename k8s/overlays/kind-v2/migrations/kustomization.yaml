@@ -10,3 +10,11 @@ images:
 - name: fulfillflow-kind-runtime
   newName: fulfillflow-v2-runtime
   newTag: source-9025c4362272
+patches:
+- target:
+    kind: Job
+    name: migrate-core
+  patch: |-
+    - op: replace
+      path: /metadata/annotations/fulfillflow.io~1expected-alembic-head
+      value: 2003_core

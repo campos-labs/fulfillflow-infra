@@ -1,11 +1,15 @@
 """Check rendered Kind resources without contacting a cluster or reading any secrets."""
 
+import json
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
+
+from scripts.kind_v2 import check_pods, credentials
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "9025c43622721de6456d37f82158eac1a0ada6b3"
@@ -75,3 +79,65 @@ class KindV2Tests(unittest.TestCase):
         self.assertIn(("StatefulSet", "identity-db"), self.resources)
         for name in ("core-to-keycloak", "keycloak", "identity-db"):
             self.assertIn(("NetworkPolicy", name), self.resources)
+
+    def test_schema_heads(self):
+        for owner, head in (
+            ("core", "2003_core"),
+            ("tracking", "1203_tracking"),
+            ("notifications", "1301_notifications"),
+        ):
+            job = self.resources["Job", "migrate-" + owner]
+            self.assertEqual(
+                job["metadata"]["annotations"]["fulfillflow.io/expected-alembic-head"], head
+            )
+
+    def test_live_image_gate(self):
+        pods = []
+        for kind, name in self.resources:
+            if kind not in {"Deployment", "Job"} or name == "keycloak":
+                continue
+            pods.append(
+                {
+                    "metadata": {"labels": {"app.kubernetes.io/name": name}},
+                    "status": {
+                        "phase": "Succeeded" if kind == "Job" else "Running",
+                        "conditions": [{"type": "Ready", "status": "True"}],
+                        "containerStatuses": [{"imageID": "local"}],
+                    },
+                }
+            )
+        check_pods(pods, "local")
+        with self.assertRaises(SystemExit):
+            check_pods(pods, "wrong")
+        with self.assertRaises(SystemExit):
+            check_pods(pods[:-1], "local")
+        for pod in pods:
+            if pod["status"]["phase"] == "Running":
+                pod["status"]["conditions"][0]["status"] = "False"
+                break
+        with self.assertRaises(SystemExit):
+            check_pods(pods, "local")
+
+    def test_synthetic_secrets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "credentials.json").write_text(json.dumps({"database_password": "fixture"}))
+            (root / "realm.json").write_text(json.dumps({"realm": "fulfillflow"}))
+            values = credentials(root)
+            self.assertEqual(values["identity-db"]["password"], "fixture")
+            self.assertEqual(
+                values["core-runtime"]["NOTIFICATIONS_API_SECRET"],
+                values["notifications-runtime"]["INTERNAL_API_SECRET"],
+            )
+            self.assertNotEqual(
+                values["core-runtime"]["SESSION_SECRET"],
+                values["core-runtime"]["INTERNAL_API_SECRET"],
+            )
+            for (kind, _), item in self.resources.items():
+                if kind not in {"Deployment", "StatefulSet", "Job"}:
+                    continue
+                for container in item["spec"]["template"]["spec"]["containers"]:
+                    for var in container.get("env", []):
+                        ref = var.get("valueFrom", {}).get("secretKeyRef")
+                        if ref:
+                            self.assertIn(ref["key"], values[ref["name"]])
