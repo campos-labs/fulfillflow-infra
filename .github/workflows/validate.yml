@@ -3,6 +3,8 @@ name: Validate infrastructure preparation
 on:
   push:
     branches: [main, feature/v1.1-autoscaling-kind, feature/v1.2-observability, feature/v1.3-aks-portability]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
