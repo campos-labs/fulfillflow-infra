@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fulfillflow-v2
+commonAnnotations:
+  fulfillflow.io/application-source: 9025c43622721de6456d37f82158eac1a0ada6b3
+  fulfillflow.io/environment: kind-v2
+resources:
+- ../../kind-local/foundations
+- identity.yaml
+patches:
+- target:
+    kind: StorageClass
+  patch: |-
+    - op: replace
+      path: /metadata/name
+      value: fulfillflow-v2-retain
+- target:
+    kind: StatefulSet
+  patch: |-
+    - op: replace
+      path: /spec/volumeClaimTemplates/0/spec/storageClassName
+      value: fulfillflow-v2-retain

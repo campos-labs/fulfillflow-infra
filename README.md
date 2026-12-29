@@ -4,6 +4,8 @@ Infraestrutura e avaliações operacionais do FulfillFlow em Kubernetes.
 Os relatórios separam resultado, método e limites; o
 [plano de entrega](RELEASE_PLAN.md) identifica versões publicadas e pendências.
 
+Para a central autenticada da v2.0, consulte o [perfil local do Kind](docs/kind-v2.md).
+
 | Avaliação | Resultado principal | Relatório |
 | --- | --- | --- |
 | Recuperação de configuração | Ambos os procedimentos restauraram e confirmaram o trabalho; o acionamento integrado dispensou a solicitação externa separada | [Avaliação operacional](docs/OPERATIONAL_EVALUATION.md) |

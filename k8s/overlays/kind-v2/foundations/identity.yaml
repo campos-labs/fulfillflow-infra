@@ -1,0 +1,160 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  selector: {app: keycloak}
+  ports: [{port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: keycloak
+        image: quay.io/keycloak/keycloak:26.8.1@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244
+        args: [start-dev, --import-realm]
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        env:
+        - {name: KC_DB, value: postgres}
+        - {name: KC_DB_URL, value: "jdbc:postgresql://identity-db:5432/keycloak"}
+        - {name: KC_DB_USERNAME, value: keycloak}
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef: {name: identity-db, key: password}
+        - {name: KC_HOSTNAME, value: "http://localhost:18880"}
+        - {name: KC_HEALTH_ENABLED, value: "true"}
+        - {name: JAVA_OPTS_KC_HEAP, value: "-Xms128m -Xmx512m"}
+        readinessProbe:
+          httpGet: {path: /health/ready, port: 9000}
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {memory: 1Gi}
+        volumeMounts:
+        - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+      - name: realm
+        secret:
+          secretName: identity-realm
+          items: [{key: realm.json, path: fulfillflow.json}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: identity-db
+spec:
+  clusterIP: None
+  selector: {app: identity-db}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: identity-db
+spec:
+  replicas: 1
+  serviceName: identity-db
+  selector:
+    matchLabels: {app: identity-db}
+  template:
+    metadata:
+      labels: {app: identity-db}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: postgres
+        image: postgres:18-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        env:
+        - {name: POSTGRES_USER, value: keycloak}
+        - {name: POSTGRES_DB, value: keycloak}
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef: {name: identity-db, key: password}
+        readinessProbe:
+          exec:
+            command: [pg_isready, -U, keycloak, -d, keycloak]
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {memory: 512Mi}
+        volumeMounts:
+        - {name: data, mountPath: /var/lib/postgresql}
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: fulfillflow-v2-retain
+      resources:
+        requests: {storage: 1Gi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: core-to-keycloak
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: core}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: {app: keycloak}
+    ports: [{port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+spec:
+  podSelector:
+    matchLabels: {app: keycloak}
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: {app.kubernetes.io/name: core}
+    ports: [{port: 8080}]
+  egress:
+  - to:
+    - podSelector:
+        matchLabels: {app: identity-db}
+    ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: identity-db
+spec:
+  podSelector:
+    matchLabels: {app: identity-db}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels: {app: keycloak}
+    ports: [{port: 5432}]

@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fulfillflow-v2
+commonAnnotations:
+  fulfillflow.io/application-source: 9025c43622721de6456d37f82158eac1a0ada6b3
+  fulfillflow.io/environment: kind-v2
+resources:
+- ../../kind-local/migrations
+images:
+- name: fulfillflow-kind-runtime
+  newName: fulfillflow-v2-runtime
+  newTag: source-9025c4362272
+patches:
+- target:
+    kind: Job
+    name: migrate-core
+  patch: |-
+    - op: replace
+      path: /metadata/annotations/fulfillflow.io~1expected-alembic-head
+      value: 2003_core
